@@ -1,0 +1,19 @@
+{
+  "deployGas": 1003884,
+  "recordAcceptance": {
+    "meanGas": 101841.52,
+    "medianGas": 101848,
+    "minGas": 101800,
+    "maxGas": 101848,
+    "medianLatencyMs": 2.2050469999999223
+  },
+  "reportArrivalMeanGas": 31333.88,
+  "eventLogMeanGas": 49154.7,
+  "customerGasSpentWei": "0",
+  "gasPer1000Deliveries": {
+    "proposed_agreement_only": 10971726.0818616,
+    "proposed_with_outcome": 14347429.316081999,
+    "shipment_3_events": 147464100,
+    "every_monitoring_event": 2345799917.16
+  }
+}

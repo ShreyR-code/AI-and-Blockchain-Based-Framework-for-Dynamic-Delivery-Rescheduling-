@@ -1,0 +1,6 @@
+__pycache__/
+*.joblib
+data/*.csv
+.venv/
+node_modules/
+.env

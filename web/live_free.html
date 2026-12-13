@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DSCM Live: Geoapify + TomTom + Tomorrow.io</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#eef1f3;--ink:#16222c;--mut:#5b6b78;--line:#cfd8de;--pan:#fff;--teal:#0f766e;--amb:#c2410c;--vio:#3b3a8c;--ok:#15803d}
+@media(prefers-color-scheme:dark){:root{--bg:#10181e;--ink:#e6edf2;--mut:#93a4b1;--line:#2a3944;--pan:#17232b;--teal:#2dd4bf;--amb:#fb923c;--vio:#a5a4ff;--ok:#4ade80}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{display:grid;grid-template-columns:410px 1fr;background:var(--bg);color:var(--ink);font:14px/1.5 "Avenir Next","Segoe UI",system-ui,sans-serif}
+@media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:auto 60vh;height:auto}}
+aside{overflow:auto;padding:16px;border-right:1px solid var(--line);max-height:100vh}#map{min-height:360px;height:100%}
+h1{font:600 20px Georgia,serif;margin:0 0 2px}h2{font:600 14px Georgia,serif;margin:16px 0 6px}
+.mut{color:var(--mut)}.ok{color:var(--ok)}.amb{color:var(--amb)}.vio{color:var(--vio)}
+input,button{font:inherit;color:inherit;background:var(--pan);border:1px solid var(--line);border-radius:4px;padding:6px 9px;width:100%;margin-bottom:6px}
+button{cursor:pointer;width:auto;margin-right:6px;transition:filter .2s,transform .1s}button.p{background:var(--teal);color:#fff;border-color:var(--teal)}
+button:hover{filter:brightness(1.1)}button:active{transform:scale(.97)}button:focus-visible,input:focus-visible{outline:2px solid var(--vio)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:8px}.row input{margin:0 0 6px}.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 14px}
+.slot{display:block;width:100%;text-align:left;margin:6px 0;padding:9px 12px}.slot b{display:block}
+.bub{background:var(--pan);border:1px solid var(--line);border-radius:14px 14px 14px 3px;padding:9px 13px}
+.blk{border-left:3px solid var(--vio);padding:3px 10px;margin:6px 0;font:12px ui-monospace,monospace;word-break:break-all}
+pre{font-size:11px;overflow:auto}
+</style></head><body>
+<aside>
+<h1>DSCM Live</h1><p class="mut" style="margin:0 0 8px">Geoapify map, TomTom traffic, Tomorrow.io weather, hash-chained agreements. Traffic and weather keys stay on your server.</p>
+<input id="geo" type="password" placeholder="Geoapify key" autocomplete="off">
+<button class="p" id="load">Load map</button><p id="msg" class="mut" style="margin:4px 0"></p>
+<h2>Route</h2>
+<input id="from" placeholder="Depot: address, or click the map" disabled>
+<input id="to" placeholder="Customer: address, or click the map" disabled>
+<div class="row"><label>Start<input id="ws" type="time"></label><label>End<input id="we" type="time"></label>
+<label>θ min<input id="th" type="number" value="5" min="0"></label><label>Rain mm/h<input id="rain" type="number" value="0" min="0" step=".5"></label></div>
+<button class="p" id="plan" disabled>Plan route</button><button id="play" disabled>Play driver</button><button id="inc" disabled>Inject incident</button>
+<h2>Live assessment</h2><div class="kv" id="kv"><span class="mut">Plan a route to begin.</span></div><p class="mut" id="eco"></p>
+<div id="prop" hidden><h2>Better windows for the customer</h2><p class="bub" id="offer"></p><div id="slots"></div></div>
+<h2>Customer: change my time</h2>
+<p class="mut" style="margin:0 0 6px">Available once the delivery has started. Times use the 24-hour clock; an earlier time can be tomorrow.</p>
+<div class="row"><label>New start<input id="cs" type="time"></label><label>New end<input id="ce" type="time"></label></div>
+<button class="p" id="creq">Request change</button>
+<div id="cres" hidden><p class="bub" id="cmsg" style="margin-top:8px"></p><div id="calts"></div></div>
+<h2>On-chain agreement</h2><button id="ver">Check status</button><p id="vres" class="mut"></p>
+<div id="chain"></div><details><summary>Raw JSON</summary><pre id="raw">[]</pre></details>
+</aside><div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.5/dist/ethers.umd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const API=location.port==='8000'?'':'http://127.0.0.1:8000';
+const mm=v=>{const[a,b]=v.split(':');return+a*60+ +b},fm=m=>{m=Math.round(m);return String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const nowM=()=>{const d=new Date();return d.getHours()*60+d.getMinutes()+d.getSeconds()/60},c5=x=>Math.ceil(x/5)*5,sg=x=>1/(1+Math.exp(-x));
+function dayWindow(start,end,reference){const day=Math.floor(reference/1440)*1440;let s=day+start,e=day+end;if(e<=s)e+=1440;if(e<reference){s+=1440;e+=1440}return[s,e]}
+const msg=t=>$('msg').textContent=t;
+let map,lay=[],pins=[],mk,T={},P={},chain=[],anim,inc=1,W={rain:0,ok:0},chainCfg=null,activeAgreement=null,oid='DLV-'+Math.random().toString(36).slice(2,8);
+const hm=d=>String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+$('ws').value=hm(new Date(Date.now()+30*6e4));$('we').value=hm(new Date(Date.now()+60*6e4));
+try{const v=sessionStorage.getItem('k_geo');if(v)$('geo').value=v}catch(e){}
+
+$('load').onclick=()=>{if(!$('geo').value)return msg('Geoapify key needed for the map.');
+ try{sessionStorage.setItem('k_geo',$('geo').value)}catch(e){}
+ if(map)map.remove();pins=[];map=L.map('map').setView([20.59,78.96],5);
+ L.tileLayer('https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey='+$('geo').value,{maxZoom:19,attribution:'© Geoapify © OpenStreetMap contributors'}).addTo(map);
+ let n=0;map.on('click',e=>{if(n%2===0){pins.forEach(p=>p.remove());pins=[]}
+  const f=n%2?'to':'from';$(f).value=e.latlng.lat.toFixed(5)+','+e.latlng.lng.toFixed(5);n++;
+  pins.push(L.circleMarker(e.latlng,{radius:8,color:f==='from'?'#3b3a8c':'#0f766e',fillOpacity:.9}).addTo(map))});
+ ['from','to','plan','play','inc'].forEach(i=>$(i).disabled=false);
+ msg('Map ready. Click twice (depot, customer) or type addresses.');
+ fetch(API+'/keys-check').then(r=>r.json()).then(k=>{if(!k.tomtom||!k.tomorrow)msg('Server is missing a key in .env: '+(!k.tomtom?'TomTom ':'')+(!k.tomorrow?'Tomorrow.io':''))})
+  .catch(()=>msg('Cannot reach the API server on port 8000. Is it running?'));
+ api('/chain/config').then(c=>{chainCfg=c}).catch(e=>msg('Map ready. On-chain recording unavailable: '+e.message))};
+
+const geo=async q=>{const m=q.match(/^\s*(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)\s*$/);if(m)return{lat:+m[1],lon:+m[2]};
+ const r=await(await fetch('https://api.geoapify.com/v1/geocode/search?format=json&limit=1&text='+encodeURIComponent(q)+'&apiKey='+$('geo').value)).json();
+ if(!r.results||!r.results[0])throw'address not found: '+q;return{lat:r.results[0].lat,lon:r.results[0].lon}};
+const tt=async(a,b)=>{const r=await fetch(`${API}/proxy/route?a=${a.lat},${a.lon}&b=${b.lat},${b.lon}`);
+ if(!r.ok)throw'route service error '+r.status;return(await r.json()).routes};
+async function wx(p){try{const r=await fetch(`${API}/proxy/weather?lat=${p.lat}&lon=${p.lon}`);
+ if(!r.ok)throw r.status;const v=(await r.json()).data.values;W={rain:v.rainIntensity||0,temp:v.temperature,ok:1};$('rain').value=W.rain}
+ catch(e){W={rain:+$('rain').value||0,ok:0}}}
+
+async function plan(cur){try{if(!cur){P.a=await geo($('from').value);P.b=await geo($('to').value);await wx(P.a)}
+ const R=await tt(cur||P.a,P.b),s=R[0].summary,f=1+Math.min(.35,W.rain*.04);
+ const live=s.travelTimeInSeconds/60,hist=(s.historicTrafficTravelTimeInSeconds||s.travelTimeInSeconds)/60,dl=(s.trafficDelayInSeconds||0)/60;
+ if(!cur)T.R=R;T.delay=dl;T.opt=Math.min(live,hist)*inc;T.best=live*f*inc;T.pess=Math.max(T.best,(Math.max(live,hist)*1.15+.5*dl)*f*inc);
+ if(!cur)draw(R);assess()}catch(e){msg('Failed: '+e)}}
+function draw(R){lay.forEach(l=>l.remove());lay=R.map((r,i)=>L.polyline(r.legs[0].points.map(p=>[p.latitude,p.longitude]),{color:i?'#94a3b8':'#0f766e',weight:i?4:6,opacity:i?.7:.95}).addTo(map));
+ map.fitBounds(lay[0].getBounds(),{padding:[40,40]});
+ const a=R.map(r=>({km:r.summary.lengthInMeters/1000,min:r.summary.travelTimeInSeconds/60})),f=a[0],s=a.reduce((p,c)=>c.km<p.km?c:p);
+ $('eco').textContent=a.length>1&&s.km<f.km-.2?`Greener option: ${(f.km-s.km).toFixed(1)} km shorter (about ${((f.km-s.km)*.17).toFixed(1)} kg CO2 less) but ${Math.round(s.min-f.min)} min slower.`:'Fastest route is also the shortest.'}
+function assess(){const n=nowM(),[ws,we]=dayWindow(mm($('ws').value),mm($('we').value),n),eta=n+T.best,sd=Math.max(1,(T.pess-T.opt)/3.3),p=sg((eta-we)/(sd*.6))*100;
+ Object.assign(T,{eta,sd,ws,we,n});
+ if(!$('cs').value||mm($('cs').value)<n){$('cs').value=fm(c5(eta+15));$('ce').value=fm(c5(eta+45))}
+ const lab=eta>we?['Delayed','amb']:n+T.pess>we?['At risk','vio']:['On track','ok'];
+ $('kv').innerHTML=`<span class="mut">ETA</span><b>${fm(eta)}</b><span class="mut">Best to worst</span><b>${fm(n+T.opt)} to ${fm(n+T.pess)}</b><span class="mut">Window</span><b>${fm(ws)} to ${fm(we)}</b><span class="mut">Traffic delay</span><b>${T.delay.toFixed(1)} min</b><span class="mut">Rain</span><b>${W.rain} mm/h (${W.ok?'Tomorrow.io':'manual'})</b>${W.temp!=null?`<span class="mut">Temperature</span><b>${W.temp} °C</b>`:''}<span class="mut">Miss risk</span><b>${p.toFixed(0)}%</b><span class="mut">State</span><b class="${lab[1]}">${lab[0]}</b>`;
+ if(eta-we>+$('th').value||p>60)propose();else $('prop').hidden=true}
+function propose(){const{eta,sd,ws}=T,S=[];
+ for(let k=0;k<5;k++){const s=c5(eta-20)+15*k,e=s+30,risk=100*sg((eta-e)/(sd*.6)),wait=Math.max(0,s-eta);S.push({s,e,risk,wait,sc:(s-ws)+.5*wait+.6*risk})}
+ S.sort((a,b)=>a.sc-b.sc);T.S=S.slice(0,3);$('prop').hidden=false;
+ $('offer').textContent='Hi, your driver is running behind because of traffic'+(W.rain>1?' and rain':'')+'. Which new window works for you? Nothing changes until you choose.';
+ $('slots').innerHTML=T.S.map((x,i)=>`<button class="slot" data-i="${i}"><b>${fm(x.s)} to ${fm(x.e)}</b><span class="mut">miss risk ${x.risk.toFixed(0)}% · driver wait ${Math.round(x.wait)} min</span></button>`).join('');
+ document.querySelectorAll('#slots .slot').forEach(b=>b.onclick=()=>accept(T.S[+b.dataset.i]))}
+async function accept(x){const o=[T.ws,T.we];if(!await addBlock(o,[x.s,x.e],'customer'))return;$('ws').value=fm(x.s);$('we').value=fm(x.e);msg('Customer signature recorded on-chain. Window updated.');assess()}
+async function finishDelivery(){if(!activeAgreement)return msg('Driver arrived in the demo. Accept a window first to record an on-chain outcome.');
+ try{await api('/chain/arrival',{method:'POST',body:JSON.stringify({delivery_id:activeAgreement,arrival:Math.floor(Date.now()/1000)})});const a=await api('/chain/agreement/'+activeAgreement),label=['Not recorded','Accepted','Fulfilled','Breached'][a.status]||'Unknown';msg('Driver arrived. Contract outcome: '+label+'.');$('ver').click()}
+ catch(e){msg('Arrival was not recorded on-chain: '+e.message)}}
+function play(){if(!T.R)return msg('Plan a route first.');cancelAnimationFrame(anim);const pts=T.R[0].legs[0].points;
+ mk=mk||L.circleMarker([pts[0].latitude,pts[0].longitude],{radius:9,color:'#fff',weight:2,fillColor:'#c2410c',fillOpacity:1}).addTo(map);
+ const t0=performance.now(),D=45000;let nx=.25;
+ const step=t=>{const f=Math.min(1,(t-t0)/D),i=f*(pts.length-1),a=Math.floor(i),b=Math.min(a+1,pts.length-1),k=i-a;
+  const la=pts[a].latitude+(pts[b].latitude-pts[a].latitude)*k,lo=pts[a].longitude+(pts[b].longitude-pts[a].longitude)*k;mk.setLatLng([la,lo]);
+  if(f>=nx&&nx<1){nx+=.25;plan({lat:la,lon:lo})}
+  if(f<1)anim=requestAnimationFrame(step);else finishDelivery()};anim=requestAnimationFrame(step)}
+$('plan').onclick=()=>plan();$('play').onclick=play;
+$('creq').onclick=creq;
+$('inc').onclick=()=>{if(!T.R)return msg('Plan a route first.');inc=1.6;['best','pess','opt'].forEach(k=>T[k]*=1.6);assess();msg('Simulated incident: remaining travel time x1.6.')};
+
+/* Customer-initiated time change (delivery already started) */
+let changes=0;
+function cshow(t,btns=[]){$('cres').hidden=false;$('cmsg').textContent=t;$('calts').innerHTML='';
+ btns.forEach(([l,f])=>{const b=document.createElement('button');b.className='slot';b.textContent=l;b.onclick=f;$('calts').appendChild(b)})}
+async function change(s,e){const o=[T.ws,T.we];if(!await addBlock(o,[s,e],'customer'))return;$('ws').value=fm(s);$('we').value=fm(e);changes++;
+ const w=Math.round(Math.max(0,s-T.eta));
+ cshow('Done. Your new window is '+fm(s)+' to '+fm(e)+'.'+(w>15?' The driver may need to wait about '+w+' min.':''));assess()}
+function creq(){
+ if(!T.R)return msg('Plan the route first. Changes are possible once the delivery has started.');
+ if(changes>=3)return cshow('You have used all 3 changes for this delivery.');
+ if(!$('cs').value||!$('ce').value)return cshow('Pick a new start and end time.');
+ const now=nowM(),[s,e]=dayWindow(mm($('cs').value),mm($('ce').value),now),eta=T.eta,sd=T.sd||1,risk=x=>100*sg((eta-x)/(sd*.6));
+ if(e-s<15)return cshow('The end must be at least 15 minutes after the start, on the same day.');
+ const base=c5(Math.max(s,now,eta-20)),
+  alts=[0,1,2].map(k=>{const a=base+15*k,b=a+30;return[fm(a)+' to '+fm(b)+'  (miss risk '+risk(b).toFixed(0)+'%)',()=>change(a,b)]});
+ const r=risk(e);
+ if(T.n+T.opt>e||r>60)return cshow('Sorry, the driver cannot reach you by '+fm(e)+' (expected '+fm(eta)+'). Nearest windows that work:',alts);
+ if(r>25)return cshow('Possible but risky: '+r.toFixed(0)+'% chance the driver is late for '+fm(s)+' to '+fm(e)+'.',[['Confirm anyway',()=>change(s,e)],...alts]);
+ change(s,e)}
+
+/* EIP-712 acceptance is signed by the customer and submitted by the platform API. */
+async function api(path,options={}){const r=await fetch(API+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const body=await r.json().catch(()=>({}));if(!r.ok)throw Error(body.detail||`API error ${r.status}`);return body}
+function epochWindow(start,end){const now=new Date(),a=new Date(now),b=new Date(now);a.setHours(0,0,0,0);b.setHours(0,0,0,0);a.setMinutes(start);b.setMinutes(end);if(a.getTime()<=now.getTime())a.setDate(a.getDate()+1);if(b<=a)b.setDate(b.getDate()+1);return[Math.floor(a.getTime()/1000),Math.floor(b.getTime()/1000)]}
+async function walletSigner(){if(!window.ethereum)throw Error('Install or enable an EVM wallet such as MetaMask.');
+ if(!chainCfg)chainCfg=await api('/chain/config');const wanted=ethers.toQuantity(BigInt(chainCfg.chain_id));
+ try{await window.ethereum.request({method:'wallet_switchEthereumChain',params:[{chainId:wanted}]})}
+ catch(e){if(e.code!==4902)throw e;await window.ethereum.request({method:'wallet_addEthereumChain',params:[{chainId:wanted,chainName:'Hardhat Local',rpcUrls:[chainCfg.rpc_url],nativeCurrency:{name:'Ether',symbol:'ETH',decimals:18}}]})}
+ const provider=new ethers.BrowserProvider(window.ethereum);await provider.send('eth_requestAccounts',[]);return provider.getSigner()}
+async function addBlock(o,r,by){const button=$('creq'),label=button.textContent;button.disabled=true;button.textContent='Waiting for wallet…';cshow('Confirm the customer signature in your wallet.');
+ try{const signer=await walletSigner(),customer=await signer.getAddress(),[origStart,origEnd]=epochWindow(o[0],o[1]),[revStart,revEnd]=epochWindow(r[0],r[1]);
+ const proposal={deliveryId:ethers.id(`${oid}-${chain.length}-${Date.now()}`),customer,origStart,origEnd,revStart,revEnd,deadline:Math.floor(Date.now()/1000)+86400};
+ const domain={name:'DeliveryAgreement',version:'1',chainId:BigInt(chainCfg.chain_id),verifyingContract:chainCfg.contract_address};
+ const types={Proposal:[{name:'deliveryId',type:'bytes32'},{name:'customer',type:'address'},{name:'origStart',type:'uint32'},{name:'origEnd',type:'uint32'},{name:'revStart',type:'uint32'},{name:'revEnd',type:'uint32'},{name:'deadline',type:'uint64'}]};
+ const signature=await signer.signTypedData(domain,types,proposal),result=await api('/chain/accept',{method:'POST',body:JSON.stringify({delivery_id:proposal.deliveryId,customer,orig_start:origStart,orig_end:origEnd,rev_start:revStart,rev_end:revEnd,deadline:proposal.deadline,signature})});
+ activeAgreement=proposal.deliveryId;chain.push({idx:chain.length,delivery_id:activeAgreement,orig:fm(o[0])+'-'+fm(o[1]),rev:fm(r[0])+'-'+fm(r[1]),by,tx:result.transaction_hash,status:'Accepted'});render();cshow('Agreement recorded on-chain. Transaction: '+result.transaction_hash);return true
+ }catch(e){const detail='Agreement was not recorded: '+e.message;msg(detail);cshow(detail);return false}
+ finally{button.disabled=false;button.textContent=label}}
+function render(){$('raw').textContent=JSON.stringify(chain,null,1);$('chain').innerHTML=chain.map(b=>`<div class="blk">#${b.idx} ${b.orig} → ${b.rev} (${b.by})<br>${b.status} · tx ${b.tx.slice(0,20)}…</div>`).join('')}
+$('ver').onclick=async()=>{if(!activeAgreement)return $('vres').textContent='Accept a window first.';try{const a=await api('/chain/agreement/'+activeAgreement),labels=['Not recorded','Accepted','Fulfilled','Breached'];$('vres').innerHTML=`<span class="${a.status===3?'amb':'ok'}">${labels[a.status]||'Unknown'} · contract confirmed · ${activeAgreement.slice(0,14)}…</span>`}catch(e){$('vres').textContent='Chain check failed: '+e.message}};
+</script></body></html>

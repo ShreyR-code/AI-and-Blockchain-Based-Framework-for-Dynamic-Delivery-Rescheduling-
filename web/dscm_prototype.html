@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Delivery Rescheduling + Verifiable Agreements: Prototype</title>
+<style>
+:root{--bg:#eef1f3;--ink:#16222c;--mut:#5b6b78;--line:#cfd8de;--pan:#fff;--teal:#0f766e;--amb:#c2410c;--vio:#3b3a8c;--ok:#15803d;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10181e;--ink:#e6edf2;--mut:#93a4b1;--line:#2a3944;--pan:#17232b;--teal:#2dd4bf;--amb:#fb923c;--vio:#a5a4ff;--ok:#4ade80}}
+:root[data-theme="dark"]{--bg:#10181e;--ink:#e6edf2;--mut:#93a4b1;--line:#2a3944;--pan:#17232b;--teal:#2dd4bf;--amb:#fb923c;--vio:#a5a4ff;--ok:#4ade80}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Avenir Next","Segoe UI",system-ui,sans-serif}
+main{max-width:1060px;margin:0 auto;padding:20px 16px 48px}
+h1{font:600 24px/1.25 Georgia,serif;margin:0 0 4px}h2{font:600 16px/1.3 Georgia,serif;margin:0 0 10px}
+.sub{color:var(--mut);margin:0 0 18px;max-width:70ch}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:16px}@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.pan{background:var(--pan);border:1px solid var(--line);border-radius:6px;padding:14px;margin-bottom:16px;min-width:0}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
+button,select,input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:5px 10px}
+button{cursor:pointer;transition:background .2s,transform .1s,filter .2s}button:hover{background:var(--line)}button.p:hover{background:var(--teal);filter:brightness(1.12)}button:active{transform:scale(.97)}
+#prop:not([hidden]){animation:in .45s ease}.blk{animation:in .5s ease}@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.bub{background:var(--bg);border:1px solid var(--line);border-radius:16px 16px 16px 3px;padding:10px 14px;max-width:46ch}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.pan{box-shadow:0 1px 2px rgba(20,33,44,.06),0 6px 18px rgba(20,33,44,.05)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:16px}
+.kpis div{background:var(--pan);border:1px solid var(--line);border-left:3px solid var(--teal);border-radius:6px;padding:10px 14px}
+.kpis span{display:block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}.kpis b{font:600 24px Georgia,serif}
+#tg{float:right}button.p{background:var(--teal);color:#fff;border-color:var(--teal)}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--vio);outline-offset:2px}
+input[type=number]{width:60px}label{display:inline-flex;gap:5px;align-items:center}
+svg{width:100%;height:auto;display:block;background:var(--bg);border-radius:4px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px}.kv b{font-weight:600}.mut{color:var(--mut)}
+.chip{display:inline-block;padding:1px 9px;border-radius:10px;border:1px solid currentColor;font-size:13px}
+.ok{color:var(--ok)}.warn{color:var(--amb)}.vio{color:var(--vio)}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:4px 8px;border-bottom:1px solid var(--line)}
+.sc{overflow-x:auto}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px;word-break:break-all}
+.blk{border-left:3px solid var(--vio);padding:4px 10px;margin:8px 0}
+#log{max-height:150px;overflow:auto;font-size:13px;margin:0;padding-left:16px}
+pre{overflow-x:auto;font-size:12px;background:var(--bg);padding:10px;border-radius:4px}
+</style></head><body><main>
+<button id="tg">Light / dark</button><h1>Dynamic Delivery Rescheduling with Verifiable Agreements</h1>
+<p class="sub">A working prototype of the framework in the paper: off-chain ETA prediction and slot scoring, explicit customer approval, and an on-chain-style hash-linked agreement ledger. The ledger is simulated in the browser with SHA-256.</p>
+
+<div class="kpis" id="kpis"></div>
+<div class="grid"><div>
+<div class="pan"><h2>Live delivery simulation</h2>
+<div class="ctl">
+<button class="p" id="go">Start</button><button id="rs">Reset</button>
+<label>Speed <select id="spd"><option value="400">1x</option><option value="150" selected>3x</option><option value="40">10x</option></select></label></div>
+<div class="ctl"><b>Disruptions:</b>
+<label>Traffic <select id="cong"><option value="1">Normal</option><option value="0.7">Moderate</option><option value="0.4">Severe</option></select></label>
+<label><input type="checkbox" id="rain">Heavy rain</label>
+<label><input type="checkbox" id="blk">Road blocked (+3 km)</label>
+<label>θ (min) <input type="number" id="th" value="5" min="0" max="30"></label><label>Priority <select id="pri"><option value="1,.3,.5,.4">Balanced</option><option value="2,.2,.3,.2">Fastest slot</option><option value=".5,.2,.3,1.2">Safest slot</option></select></label></div>
+<svg id="map" viewBox="0 0 520 290" role="img" aria-label="Route map with driver and customer"></svg>
+</div>
+<div class="pan"><h2>Event log</h2><ol id="log"></ol></div>
+</div><div>
+<div class="pan"><h2>Delivery status</h2><div class="kv">
+<span class="mut">Clock</span><b id="clk"></b>
+<span class="mut">Agreed window</span><b id="win"></b>
+<span class="mut">Predicted ETA</span><b id="eta"></b>
+<span class="mut">Predicted delay</span><b id="dl"></b>
+<span class="mut">State</span><span id="st"></span></div><p class="mut" style="margin:10px 0 2px;font-size:12px">Predicted delay vs window end (line = on time)</p><svg id="spk" viewBox="0 0 200 40"></svg></div>
+<div class="pan" id="prop" hidden><h2>Proposed new delivery window</h2>
+<p class="mut" style="margin-top:0">Score = w1·delay + w2·travel + w3·cost + w4·failure %, lowest wins. Weights follow the Priority setting.</p>
+<div class="sc"><table><thead><tr><th>Window</th><th>Delay</th><th>Travel</th><th>Cost</th><th>Fail %</th><th>Score</th></tr></thead><tbody id="cand"></tbody></table></div>
+<p class="bub"><span id="offer"></span></p>
+<div class="ctl"><button class="p" id="acc">Yes, that works</button><button id="rej">Not that time</button></div></div>
+<div class="pan"><h2>Agreement ledger</h2>
+<div class="ctl"><button id="ver">Verify chain</button><button id="tam">Tamper with block 0</button></div>
+<p id="vres" class="mut" style="margin-top:0">No agreements recorded yet. Only accepted proposals are written; GPS, weather and ETA stay off-chain.</p>
+<div id="chain"></div><details><summary>Raw ledger JSON</summary><pre id="raw">[]</pre></details></div>
+</div></div>
+
+<div class="pan"><h2>Evaluation: proactive rescheduling vs static window</h2>
+<div class="ctl"><label>Trials <input type="number" id="n" value="1000" min="100" max="20000" step="100"></label>
+<label>Customer acceptance probability <input type="number" id="car" value="80" min="0" max="100">%</label>
+<button class="p" id="run">Run batch</button></div>
+<div class="sc"><table><thead><tr><th>Metric</th><th>Static (baseline)</th><th>Proposed</th></tr></thead><tbody id="ev"><tr><td colspan="3" class="mut">Run the batch to compare. Randomised traffic, rain and road blocks; synthetic data.</td></tr></tbody></table></div></div>
+
+<details class="pan"><summary>Solidity contract this ledger models</summary>
+<pre>// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+contract DeliveryAgreement {
+  struct Agreement { bytes32 deliveryHash; uint64 origStart; uint64 origEnd;
+    uint64 revStart; uint64 revEnd; bool accepted; uint64 timestamp; }
+  mapping(bytes32 =&gt; Agreement) public agreements;
+  event Accepted(bytes32 indexed deliveryHash, uint64 revStart, uint64 revEnd, uint64 ts);
+  // In production, verify an EIP-712 signature from the customer here.
+  function accept(bytes32 h, uint64 os, uint64 oe, uint64 rs, uint64 re) external {
+    require(!agreements[h].accepted, "already recorded");
+    agreements[h] = Agreement(h, os, oe, rs, re, true, uint64(block.timestamp));
+    emit Accepted(h, rs, re, uint64(block.timestamp));
+  }
+}</pre></details>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const fmt=m=>{m=Math.round(m);return String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const c5=x=>Math.ceil(x/5)*5, sig=x=>1/(1+Math.exp(-x));
+const PTS=[[40,240],[130,240],[130,150],[250,150],[250,70],[370,70],[370,160],[480,160]];
+const SEG=[];let PL=0;for(let i=1;i<PTS.length;i++){const l=Math.hypot(PTS[i][0]-PTS[i-1][0],PTS[i][1]-PTS[i-1][1]);SEG.push(l);PL+=l}
+const at=f=>{let d=Math.min(Math.max(f,0),1)*PL;for(let i=0;i<SEG.length;i++){if(d<=SEG[i]){const k=d/SEG[i];return[PTS[i][0]+(PTS[i+1][0]-PTS[i][0])*k,PTS[i][1]+(PTS[i+1][1]-PTS[i][1])*k]}d-=SEG[i]}return PTS[PTS.length-1]};
+let S,timer=null,chain=[],K={done:0,ontime:0,prop:0,acc:0};
+const speed=()=>.5*+$('cong').value*($('rain').checked?.85:1)*($('blk').checked?.8:1);
+const total=()=>12+($('blk').checked?3:0);
+const eta=()=>S.t+(total()-S.pos)/speed();
+function log(m){const li=document.createElement('li');li.textContent=fmt(S.t)+'  '+m;$('log').prepend(li)}
+function reset(){clearInterval(timer);timer=null;S={t:825,pos:0,orig:[840,870],win:[840,870],phase:'run',agreed:false,cands:[],ci:0,id:'DLV-'+Math.random().toString(36).slice(2,8)};
+$('log').innerHTML='';$('prop').hidden=true;$('go').textContent='Start';log('Delivery '+S.id+' dispatched. Window 14:00 to 14:30.');draw()}
+function draw(){
+if(S.vis==null)S.vis=S.pos;const [x,y]=at(S.vis/total()),e=eta(),d=e-S.win[1];
+let m='<polyline points="'+PTS.map(p=>p.join(',')).join(' ')+'" fill="none" stroke="var(--line)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>';
+const pf=at(S.pos/total()),part=[];for(let i=0;i<=40;i++){const f=i/40*S.vis/total();part.push(at(f).join(','))}
+m+='<polyline points="'+part.join(' ')+'" fill="none" stroke="var(--teal)" stroke-width="4" stroke-linecap="round"/>';
+if($('blk').checked)m+='<text x="250" y="112" text-anchor="middle" fill="var(--amb)" font-size="22">✕</text><text x="262" y="118" fill="var(--amb)" font-size="12">blocked</text>';
+if($('rain').checked)m+='<text x="30" y="30" font-size="13" fill="var(--vio)">rain: speed ×0.85</text>';
+m+='<text x="30" y="48" font-size="13" fill="var(--mut)">traffic ×'+$('cong').value+'</text>';
+m+='<rect x="472" y="152" width="16" height="16" fill="var(--vio)"/><text x="480" y="186" text-anchor="middle" font-size="12" fill="var(--mut)">customer</text>';
+m+='<circle cx="'+x+'" cy="'+y+'" r="9" fill="var(--amb)"/><text x="'+x+'" y="'+(y-14)+'" text-anchor="middle" font-size="12" fill="var(--ink)">driver</text>';
+$('map').innerHTML=m;
+const hs=S.hist||[];$('spk').innerHTML='<line x1="0" x2="200" y1="20" y2="20" stroke="var(--line)"/>'+(hs.length>1?'<polyline fill="none" stroke="var(--amb)" stroke-width="2" points="'+hs.map((v,i)=>(i/(hs.length-1)*200).toFixed(1)+','+(20-Math.max(-19,Math.min(19,v/2))).toFixed(1)).join(' ')+'"/>':'');
+$('kpis').innerHTML=[['Completed',K.done],['On time',K.done?Math.round(100*K.ontime/K.done)+'%':'-'],['Proposals',K.prop],['Accepted',K.prop?Math.round(100*K.acc/K.prop)+'%':'-'],['Ledger blocks',chain.length]].map(([a,b])=>'<div><span>'+a+'</span><b>'+b+'</b></div>').join('');
+$('clk').textContent=fmt(S.t);$('win').textContent=fmt(S.win[0])+' to '+fmt(S.win[1])+(S.agreed?' (revised)':'');
+const done=S.phase==='done';$('eta').textContent=done?'arrived':fmt(e);
+$('dl').textContent=done?'-':(d>0?'+':'')+Math.round(d)+' min past window end';$('dl').className=d>$('th').value?'warn':'';
+const st={run:['En route','ok'],prop:['Awaiting customer','vio'],done:[S.ok?'Delivered on time':'Missed window','']};
+$('st').innerHTML='<span class="chip '+(S.phase==='done'?(S.ok?'ok':'warn'):st[S.phase][1])+'">'+st[S.phase][0]+'</span>'}
+function tick(){
+S.t++;S.pos+=speed();(S.hist=S.hist||[]).push(eta()-S.win[1]);
+if(S.pos>=total()){S.phase='done';S.pos=total();const arr=S.t;S.ok=arr<=S.win[1];K.done++;if(S.ok)K.ontime++;clearInterval(timer);timer=null;$('go').textContent='Start';
+log('Arrived '+fmt(arr)+' - '+(S.ok?'inside':'outside')+' the agreed window.'+(S.ok?'':' Customer likely unavailable: failed attempt.'));draw();return}
+if(S.phase==='run'&&!S.agreed&&eta()-S.win[1]>+$('th').value){propose();return}
+if(S.phase==='run'&&S.agreed&&eta()-S.win[1]>+$('th').value&&!S.warned){S.warned=1;log('Further delay detected after agreement; fleet re-optimisation needed (see paper, limitations).')}
+draw()}
+function propose(){
+const e=eta(),rem=e-S.t,cf=1/+$('cong').value-1;S.cands=[];
+for(let k=0;k<5;k++){const s=c5(e)+15*k,end=s+30,del=s-S.orig[0],tr=rem*(1+.5*cf*Math.exp(-k)),co=.3*del,fp=100*sig((e-end)/6)*0+100*sig(-(end-e)/6);
+S.cands.push({s,end,del,tr,co,fp,sc:$('pri').value.split(',').map(Number).reduce((a,w,i)=>a+w*[del,tr,co,fp][i],0)})}
+S.cands.sort((a,b)=>a.sc-b.sc);S.ci=0;S.phase='prop';K.prop++;clearInterval(timer);timer=null;$('go').textContent='Resume';
+log('Predicted ETA '+fmt(e)+' exceeds window by '+Math.round(e-S.win[1])+' min (θ='+$('th').value+'). Generated '+S.cands.length+' candidate slots.');showProp();draw()}
+function showProp(){const c=S.cands[S.ci];$('prop').hidden=false;
+$('cand').innerHTML=S.cands.map((x,i)=>'<tr'+(i===S.ci?' style="font-weight:600"':'')+'><td>'+fmt(x.s)+' to '+fmt(x.end)+'</td><td>'+Math.round(x.del)+'</td><td>'+x.tr.toFixed(0)+'</td><td>'+x.co.toFixed(0)+'</td><td>'+x.fp.toFixed(1)+'</td><td>'+x.sc.toFixed(1)+'</td></tr>').join('');
+$('offer').textContent='Hi Anika, Ravi is stuck in traffic and will miss your slot. Would '+fmt(c.s)+' to '+fmt(c.end)+' suit you better? Nothing is booked until you say yes.'}
+async function sha(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function addBlock(rev){const prev=chain.length?chain[chain.length-1].hash:'0'.repeat(64);
+const b={idx:chain.length,deliveryHash:(await sha(S.id)).slice(0,16),orig:fmt(S.orig[0])+'-'+fmt(S.orig[1]),rev:fmt(rev[0])+'-'+fmt(rev[1]),status:'ACCEPTED',ts:new Date().toISOString(),prev};
+b.hash=await sha(JSON.stringify(b));chain.push(b);renderChain()}
+function renderChain(){$('raw').textContent=JSON.stringify(chain,null,1);$('chain').innerHTML=chain.map(b=>'<div class="blk"><b>Block '+b.idx+'</b> <span class="chip vio">'+b.status+'</span><div class="mono">delivery '+b.deliveryHash+' | '+b.orig+' → '+b.rev+'<br>'+b.ts+'<br>prev '+b.prev.slice(0,16)+'… hash '+b.hash.slice(0,16)+'…</div></div>').join('')}
+async function verify(){if(!chain.length){$('vres').textContent='Nothing to verify yet.';return}
+let prev='0'.repeat(64);for(const b of chain){const{hash,...r}=b;if(r.prev!==prev||await sha(JSON.stringify(r))!==hash){$('vres').innerHTML='<span class="warn">Chain broken at block '+b.idx+': record was altered.</span>';return}prev=b.hash}
+$('vres').innerHTML='<span class="ok">Chain valid: '+chain.length+' agreement(s) intact.</span>'}
+$('acc').onclick=async()=>{const c=S.cands[S.ci];S.win=[c.s,c.end];S.agreed=true;K.acc++;S.phase='run';$('prop').hidden=true;
+log('Customer accepted '+fmt(c.s)+' to '+fmt(c.end)+'. Recording agreement.');await addBlock(S.win);log('Agreement confirmed on ledger; new window sent back to routing engine.');draw();go()}
+$('rej').onclick=()=>{S.ci++;if(S.ci>=S.cands.length){S.phase='run';S.agreed=true;$('prop').hidden=true;log('All proposals rejected. Falling back to normal rescheduling; original window kept.');draw();go()}else{log('Customer rejected. Offering next candidate.');showProp()}}
+function go(){if(S.phase==='done')return;if(S.phase==='prop'){return}clearInterval(timer);timer=setInterval(tick,+$('spd').value);$('go').textContent='Pause'}
+$('go').onclick=()=>{if(timer){clearInterval(timer);timer=null;$('go').textContent='Resume'}else go()};
+$('rs').onclick=reset;$('spd').onchange=()=>{if(timer)go()};
+['cong','rain','blk','th'].forEach(i=>$(i).onchange=draw);
+$('ver').onclick=verify;
+$('tam').onclick=()=>{if(!chain.length){$('vres').textContent='Record an agreement first (run the simulation with severe traffic and accept).';return}chain[0].rev='13:00-13:30';renderChain();$('vres').textContent='Block 0 revised window edited to 13:00-13:30. Press Verify chain.'};
+const rnd=a=>a[Math.floor(Math.random()*a.length)];
+$('run').onclick=()=>{const n=+$('n').value,car=+$('car').value/100,TH=+$('th').value;let bs=0,ps=0,props=0,acc=0,ae=0,se=0;
+for(let i=0;i<n;i++){const cong=rnd([1,1,.7,.4]),rain=Math.random()<.3,blk=Math.random()<.15,tot=12+(blk?3:0),nom=.5*cong*(rain?.85:1)*(blk?.8:1);
+const pred=825+tot/nom,act=825+tot/(nom*(.88+Math.random()*.24));ae+=Math.abs(act-pred);se+=(act-pred)**2;
+const okb=act<=870;if(okb)bs++;
+if(pred-870>TH){props++;if(Math.random()<car){acc++;if(act<=c5(pred)+30)ps++}}else if(okb)ps++}
+const p=(a,b)=>(100*a/b).toFixed(1)+'%',f=(a,b)=>(100*(b-a)/b).toFixed(1)+'%';
+$('ev').innerHTML=`<tr><td>Delivery success rate</td><td>${p(bs,n)}</td><td>${p(ps,n)}</td></tr><tr><td>Failed delivery rate</td><td>${f(bs,n)}</td><td>${f(ps,n)}</td></tr><tr><td>Customer acceptance rate</td><td>n/a</td><td>${props?p(acc,props):'n/a'} (${acc}/${props})</td></tr><tr><td>ETA MAE / RMSE (min)</td><td colspan="2">${(ae/n).toFixed(2)} / ${Math.sqrt(se/n).toFixed(2)}</td></tr><tr><td>Blockchain transactions</td><td>0</td><td>${acc} (vs ${n*30} monitoring events kept off-chain)</td></tr>`};
+(function loop(){if(S&&S.vis!=null&&Math.abs(S.vis-S.pos)>.002){S.vis+=(S.pos-S.vis)*.12;draw()}requestAnimationFrame(loop)})();
+$('tg').onclick=()=>{const R=document.documentElement,d=R.dataset.theme?R.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches;R.dataset.theme=d?'light':'dark'};
+reset();
+</script></body></html>

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DSCM Live: risk-aware delivery rescheduling on Google Maps</title>
+<style>
+:root{--bg:#eef1f3;--ink:#16222c;--mut:#5b6b78;--line:#cfd8de;--pan:#fff;--teal:#0f766e;--amb:#c2410c;--vio:#3b3a8c;--ok:#15803d}
+@media(prefers-color-scheme:dark){:root{--bg:#10181e;--ink:#e6edf2;--mut:#93a4b1;--line:#2a3944;--pan:#17232b;--teal:#2dd4bf;--amb:#fb923c;--vio:#a5a4ff;--ok:#4ade80}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{display:grid;grid-template-columns:400px 1fr;background:var(--bg);color:var(--ink);font:14px/1.5 "Avenir Next","Segoe UI",system-ui,sans-serif}
+@media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:auto 60vh;height:auto}}
+aside{overflow:auto;padding:16px;border-right:1px solid var(--line);max-height:100vh}
+#map{min-height:360px;height:100%}
+h1{font:600 20px Georgia,serif;margin:0 0 2px}h2{font:600 14px Georgia,serif;margin:16px 0 6px}
+.mut{color:var(--mut)}.ok{color:var(--ok)}.amb{color:var(--amb)}.vio{color:var(--vio)}
+input,button{font:inherit;color:inherit;background:var(--pan);border:1px solid var(--line);border-radius:4px;padding:6px 9px;width:100%;margin-bottom:6px}
+button{cursor:pointer;width:auto;margin-right:6px;transition:filter .2s,transform .1s}button.p{background:var(--teal);color:#fff;border-color:var(--teal)}
+button:hover{filter:brightness(1.1)}button:active{transform:scale(.97)}button:focus-visible,input:focus-visible{outline:2px solid var(--vio)}
+.row{display:flex;gap:8px}.row input{margin:0 0 6px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 14px}
+.slot{display:block;width:100%;text-align:left;margin:6px 0;padding:9px 12px;background:var(--pan)}
+.slot b{display:block}.bub{background:var(--pan);border:1px solid var(--line);border-radius:14px 14px 14px 3px;padding:9px 13px}
+.blk{border-left:3px solid var(--vio);padding:3px 10px;margin:6px 0;font:12px ui-monospace,monospace;word-break:break-all}
+#msg{min-height:20px}pre{font-size:11px;overflow:auto}
+</style></head><body>
+<aside>
+<h1>DSCM Live</h1><p class="mut" style="margin:0 0 10px">Traffic-aware ETA bands, risk-based slot offers, hash-chained agreements.</p>
+<input id="key" placeholder="Google Maps API key (kept in this tab only)" autocomplete="off">
+<button class="p" id="load">Load map</button>
+<p id="msg" class="mut"></p>
+<h2>Route</h2>
+<input id="from" placeholder="Depot / pickup address" disabled>
+<input id="to" placeholder="Customer address" disabled>
+<div class="row"><label>Window start<input id="ws" type="time"></label><label>Window end<input id="we" type="time"></label>
+<label>θ min<input id="th" type="number" value="5" min="0"></label></div>
+<button class="p" id="plan" disabled>Plan route</button><button id="play" disabled>Play driver</button><button id="inc" disabled>Inject incident</button>
+<h2>Live assessment</h2><div class="kv" id="kv"><span class="mut">Plan a route to begin.</span></div>
+<p class="mut" id="eco"></p>
+<div id="prop" hidden><h2>Better windows for the customer</h2><p class="bub" id="offer"></p><div id="slots"></div></div>
+<h2>Agreement ledger</h2>
+<button id="ver">Verify</button><button id="tam">Tamper block 0</button><p id="vres" class="mut"></p>
+<div id="chain"></div><details><summary>Raw JSON</summary><pre id="raw">[]</pre></details>
+</aside><div id="map" role="application" aria-label="Map"></div>
+<script>
+const $=id=>document.getElementById(id);
+const mm=v=>{const[a,b]=v.split(':');return+a*60+ +b},fm=m=>{m=Math.round(m);return String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const nowM=()=>{const d=new Date();return d.getHours()*60+d.getMinutes()+d.getSeconds()/60},c5=x=>Math.ceil(x/5)*5,sg=x=>1/(1+Math.exp(-x));
+const msg=t=>$('msg').textContent=t;
+let map,ds,rend=[],marker,T={},chain=[],anim,inc=1,oid='DLV-'+Math.random().toString(36).slice(2,8);
+const d0=new Date(Date.now()+30*6e4),d1=new Date(Date.now()+60*6e4),hm=d=>String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+$('ws').value=hm(d0);$('we').value=hm(d1);
+
+$('load').onclick=()=>{const k=$('key').value.trim();if(!k)return msg('Paste a key first.');
+ window.gm_authFailure=()=>msg('Google rejected the key. Check enabled APIs, billing and referrer limits.');
+ window.initMap=()=>{map=new google.maps.Map($('map'),{center:{lat:20.59,lng:78.96},zoom:5,mapTypeControl:false,streetViewControl:false});
+  ds=new google.maps.DirectionsService();new google.maps.TrafficLayer().setMap(map);
+  try{['from','to'].forEach(i=>new google.maps.places.Autocomplete($(i)))}catch(e){}
+  ['from','to','plan','play','inc'].forEach(i=>$(i).disabled=false);msg('Map ready.')};
+ const s=document.createElement('script');s.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(k)+'&libraries=places&callback=initMap';
+ s.onerror=()=>msg('Could not load Google Maps.');document.head.appendChild(s)};
+
+const route=(m,o,d,alt)=>new Promise((ok,no)=>ds.route({origin:o,destination:d,travelMode:'DRIVING',provideRouteAlternatives:!!alt,
+ drivingOptions:{departureTime:new Date(Date.now()+1500),trafficModel:google.maps.TrafficModel[m]}},(r,s)=>s==='OK'?ok(r):no(s)));
+const dur=r=>{const l=r.routes[0].legs[0];return(l.duration_in_traffic||l.duration).value/60};
+
+async function plan(origin){const o=origin||$('from').value,d=$('to').value;if(!o||!d)return msg('Enter both addresses.');
+ try{const R=await Promise.all([route('BEST_GUESS',o,d,1),route('PESSIMISTIC',o,d),route('OPTIMISTIC',o,d)]);
+  T={R,best:dur(R[0])*inc,pess:dur(R[1])*inc,opt:dur(R[2])*inc};if(!origin)draw(R[0]);assess()}
+ catch(e){msg('Directions failed ('+e+'). Enable Directions API and billing.')}}
+function draw(r){rend.forEach(x=>x.setMap(null));rend=r.routes.map((_,i)=>new google.maps.DirectionsRenderer({map,directions:r,routeIndex:i,suppressMarkers:i>0,
+ polylineOptions:{strokeColor:i?'#94a3b8':'#0f766e',strokeWeight:i?4:6,strokeOpacity:i?.7:.95}}));
+ const a=r.routes.map(x=>{const l=x.legs[0];return{km:l.distance.value/1000,min:(l.duration_in_traffic||l.duration).value/60}});
+ const f=a[0],s=a.reduce((p,c)=>c.km<p.km?c:p);
+ $('eco').textContent=a.length>1&&s.km<f.km-.2?`Greener option: ${(f.km-s.km).toFixed(1)} km shorter (about ${((f.km-s.km)*.17).toFixed(1)} kg CO2 less) but ${Math.round(s.min-f.min)} min slower.`:'Fastest route is also the shortest.'}
+function assess(){const n=nowM(),ws=mm($('ws').value),we=mm($('we').value),eta=n+T.best,sd=Math.max(1,(T.pess-T.opt)/3.3),p=sg((eta-we)/(sd*.6))*100;
+ Object.assign(T,{eta,sd,ws,we,n});const lab=eta>we?['Delayed','amb']:n+T.pess>we?['At risk','vio']:['On track','ok'];
+ $('kv').innerHTML=`<span class="mut">ETA</span><b>${fm(eta)}</b><span class="mut">Best to worst</span><b>${fm(n+T.opt)} to ${fm(n+T.pess)}</b><span class="mut">Window</span><b>${fm(ws)} to ${fm(we)}</b><span class="mut">Miss risk</span><b>${p.toFixed(0)}%</b><span class="mut">State</span><b class="${lab[1]}">${lab[0]}</b>`;
+ if(eta-we>+$('th').value||p>60)propose();else $('prop').hidden=true}
+function propose(){const{eta,sd,ws}=T,S=[];
+ for(let k=0;k<5;k++){const s=c5(eta-20)+15*k,e=s+30,risk=100*sg((eta-e)/(sd*.6)),wait=Math.max(0,s-eta);
+  S.push({s,e,risk,wait,sc:(s-ws)+.5*wait+.6*risk})}
+ S.sort((a,b)=>a.sc-b.sc);T.S=S.slice(0,3);$('prop').hidden=false;
+ $('offer').textContent=`Hi, your driver is running behind because of traffic. Which new window works for you? Nothing changes until you choose.`;
+ $('slots').innerHTML=T.S.map((x,i)=>`<button class="slot" data-i="${i}"><b>${fm(x.s)} to ${fm(x.e)}</b><span class="mut">miss risk ${x.risk.toFixed(0)}% · driver wait ${Math.round(x.wait)} min</span></button>`).join('');
+ document.querySelectorAll('.slot').forEach(b=>b.onclick=()=>accept(T.S[+b.dataset.i]))}
+async function accept(x){const o=[T.ws,T.we];$('ws').value=fm(x.s);$('we').value=fm(x.e);await addBlock(o,[x.s,x.e]);msg('Agreement recorded. Window updated.');assess()}
+
+function play(){if(!T.R)return msg('Plan a route first.');cancelAnimationFrame(anim);const path=T.R[0].routes[0].overview_path;
+ marker=marker||new google.maps.Marker({map,title:'Driver',icon:{path:google.maps.SymbolPath.CIRCLE,scale:9,fillColor:'#c2410c',fillOpacity:1,strokeColor:'#fff',strokeWeight:2}});
+ const t0=performance.now(),D=45000;let nx=.25;
+ const step=t=>{const f=Math.min(1,(t-t0)/D),i=f*(path.length-1),a=Math.floor(i),b=Math.min(a+1,path.length-1),k=i-a;
+  marker.setPosition({lat:path[a].lat()+(path[b].lat()-path[a].lat())*k,lng:path[a].lng()+(path[b].lng()-path[a].lng())*k});
+  if(f>=nx&&nx<1){nx+=.25;plan(marker.getPosition())}
+  if(f<1)anim=requestAnimationFrame(step);else msg('Driver arrived (demo playback is faster than real time).')};
+ anim=requestAnimationFrame(step)}
+$('plan').onclick=()=>plan();$('play').onclick=play;
+$('inc').onclick=()=>{if(!T.R)return msg('Plan a route first.');inc=1.6;['best','pess','opt'].forEach(k=>T[k]*=1.6);assess();msg('Simulated incident: remaining travel time x1.6.')};
+
+async function sha(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function addBlock(o,r){const b={idx:chain.length,delivery:(await sha(oid)).slice(0,16),orig:fm(o[0])+'-'+fm(o[1]),rev:fm(r[0])+'-'+fm(r[1]),ts:new Date().toISOString(),prev:chain.length?chain[chain.length-1].hash:'0'.repeat(64)};
+ b.hash=await sha(JSON.stringify(b));chain.push(b);render()}
+function render(){$('raw').textContent=JSON.stringify(chain,null,1);$('chain').innerHTML=chain.map(b=>`<div class="blk">#${b.idx} ${b.orig} → ${b.rev}<br>hash ${b.hash.slice(0,20)}…</div>`).join('')}
+$('ver').onclick=async()=>{let p='0'.repeat(64);for(const b of chain){const{hash,...r}=b;if(r.prev!==p||await sha(JSON.stringify(r))!==hash){$('vres').innerHTML='<span class="amb">Broken at block '+b.idx+'</span>';return}p=b.hash}
+ $('vres').innerHTML='<span class="ok">Chain valid ('+chain.length+' blocks)</span>'};
+$('tam').onclick=()=>{if(!chain.length)return $('vres').textContent='Accept a slot first.';chain[0].rev='00:00-00:30';render();$('vres').textContent='Block 0 edited. Press Verify.'};
+</script></body></html>
